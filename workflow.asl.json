@@ -1,0 +1,167 @@
+{
+  "Comment": "Intelligent Multilingual Customer Support with AI Services",
+  "StartAt": "TranslateAndAnalyze",
+  "States": {
+    "TranslateAndAnalyze": {
+      "Type": "Task",
+      "Resource": "@@LAMBDA_INTEGRATION@@",
+      "Parameters": {
+        "FunctionName": "@@analyze@@",
+        "Payload.$": "$"
+      },
+      "ResultPath": "$",
+      "ResultSelector": {
+        "result.$": "$.Payload"
+      },
+      "OutputPath": "$.result",
+      "Retry": [
+        {
+          "ErrorEquals": [
+            "States.ALL"
+          ],
+          "IntervalSeconds": 2,
+          "MaxAttempts": 2,
+          "BackoffRate": 2
+        }
+      ],
+      "Catch": [
+        {
+          "ErrorEquals": [
+            "States.ALL"
+          ],
+          "Next": "ErrorHandler",
+          "ResultPath": "$.error"
+        }
+      ],
+      "Next": "CheckPriority"
+    },
+    "CheckPriority": {
+      "Type": "Choice",
+      "Choices": [
+        {
+          "Variable": "$.priority",
+          "StringEquals": "HIGH",
+          "Next": "HighPriorityNotification"
+        }
+      ],
+      "Default": "GenerateAIResponse"
+    },
+    "HighPriorityNotification": {
+      "Type": "Pass",
+      "Comment": "Cas haute priorité détecté - traitement immédiat",
+      "Result": {
+        "priority_alert": "HIGH_PRIORITY_DETECTED"
+      },
+      "ResultPath": "$.priority_notification",
+      "Next": "GenerateAIResponse"
+    },
+    "GenerateAIResponse": {
+      "Type": "Task",
+      "Resource": "@@LAMBDA_INTEGRATION@@",
+      "Parameters": {
+        "FunctionName": "@@generate@@",
+        "Payload.$": "$"
+      },
+      "ResultPath": "$",
+      "ResultSelector": {
+        "result.$": "$.Payload"
+      },
+      "OutputPath": "$.result",
+      "Retry": [
+        {
+          "ErrorEquals": [
+            "States.ALL"
+          ],
+          "IntervalSeconds": 2,
+          "MaxAttempts": 2,
+          "BackoffRate": 2
+        }
+      ],
+      "Catch": [
+        {
+          "ErrorEquals": [
+            "States.ALL"
+          ],
+          "Next": "ErrorHandler",
+          "ResultPath": "$.error"
+        }
+      ],
+      "Next": "GenerateVoiceResponse"
+    },
+    "GenerateVoiceResponse": {
+      "Type": "Task",
+      "Resource": "@@LAMBDA_INTEGRATION@@",
+      "Parameters": {
+        "FunctionName": "@@voice@@",
+        "Payload.$": "$"
+      },
+      "ResultPath": "$",
+      "ResultSelector": {
+        "result.$": "$.Payload"
+      },
+      "OutputPath": "$.result",
+      "Retry": [
+        {
+          "ErrorEquals": [
+            "States.ALL"
+          ],
+          "IntervalSeconds": 2,
+          "MaxAttempts": 2,
+          "BackoffRate": 2
+        }
+      ],
+      "Catch": [
+        {
+          "ErrorEquals": [
+            "States.ALL"
+          ],
+          "Next": "SendResponse",
+          "ResultPath": "$.error",
+          "Comment": "Continue même si Polly échoue"
+        }
+      ],
+      "Next": "SendResponse"
+    },
+    "SendResponse": {
+      "Type": "Task",
+      "Resource": "@@LAMBDA_INTEGRATION@@",
+      "Parameters": {
+        "FunctionName": "@@deliver@@",
+        "Payload.$": "$"
+      },
+      "ResultPath": "$",
+      "ResultSelector": {
+        "result.$": "$.Payload"
+      },
+      "Retry": [
+        {
+          "ErrorEquals": [
+            "States.ALL"
+          ],
+          "IntervalSeconds": 2,
+          "MaxAttempts": 2,
+          "BackoffRate": 2
+        }
+      ],
+      "Catch": [
+        {
+          "ErrorEquals": [
+            "States.ALL"
+          ],
+          "Next": "ErrorHandler",
+          "ResultPath": "$.error"
+        }
+      ],
+      "End": true
+    },
+    "ErrorHandler": {
+      "Type": "Pass",
+      "Comment": "Gestion des erreurs - log et notification",
+      "Result": {
+        "status": "error",
+        "message": "Une erreur s'est produite dans le workflow"
+      },
+      "End": true
+    }
+  }
+}

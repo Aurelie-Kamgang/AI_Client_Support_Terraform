@@ -1,0 +1,12 @@
+aws_region = "us-east-1"
+project    = "ai-client-support"
+
+# Remplacer par un modèle Anthropic disponible dans votre région et votre compte.
+bedrock_model_id = "anthropic.claude-3-haiku-20240307-v1:0"
+
+# Pour un profil d'inférence, choisir son identifiant dans bedrock_model_id
+# et fournir bedrock_invoke_arns avec le profil et ses modèles de destination.
+# bedrock_region      = "us-east-1"
+# bedrock_invoke_arns = ["arn:aws:bedrock:..."]
+
+# notification_email = "support@example.com"
