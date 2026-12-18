@@ -18,7 +18,6 @@ def lambda_handler(event, context):
     # Extraire les données
     ai_response = event.get('ai_response', 'Réponse de test')
     request_id = event.get('request_id', 'test-id')
-    customer_name = event.get('customer_name', 'Client')
     
     print(f"🔊 Texte à synthétiser : {ai_response[:100]}...")
     print(f"🆔 Request ID : {request_id}")
@@ -51,7 +50,6 @@ def lambda_handler(event, context):
             Body=audio_data,
             ContentType='audio/mpeg',
             Metadata={
-                'customer_name': customer_name,
                 'request_id': request_id,
                 'voice': 'Lea',
                 'engine': 'neural'

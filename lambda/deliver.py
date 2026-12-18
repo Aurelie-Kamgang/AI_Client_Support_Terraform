@@ -1,197 +1,109 @@
+"""Prépare un dossier de support ou publie son alerte après la décision du workflow."""
 import json
-import boto3
 import os
 
-sns = boto3.client("sns")
+import boto3
+
 s3 = boto3.client("s3")
+sns = boto3.client("sns")
+
+AUTO_REPLY_LANGUAGES = {"en", "es", "pt", "pt-PT", "ar", "fr"}
+
+
+def prepare_delivery(event):
+    request_id = event["request_id"]
+    bucket = os.environ["BUCKET_NAME"]
+    pending_key = f"responses/{request_id}_pending.json"
+    draft = {
+        "request_id": request_id,
+        "status": "pending_approval",
+        "customer_name": event.get("customer_name", ""),
+        "customer_email": event.get("customer_email", ""),
+        "language": event["language"],
+        "original_message": event.get("original_message", event.get("message", "")),
+        "translated_message": event.get("translated_message", ""),
+        "sentiment": event.get("sentiment", "NEUTRAL"),
+        "priority": event.get("priority", "NORMAL"),
+        "draft_fr": event["ai_response"],
+        "bedrock_success": event.get("bedrock_success", False),
+        "model_used": event.get("model_used", ""),
+        "intent": event.get("intent", "unclear"),
+        "bedrock_decision": event.get("bedrock_decision", "ESCALATE"),
+        "decision_reason": event.get("decision_reason", "La décision est indisponible."),
+    }
+    test_recipient = os.environ.get("SES_TEST_RECIPIENT", "").strip().casefold()
+    allow_auto = (
+        os.environ.get("AUTO_REPLY_DEMO") == "true"
+        and bool(test_recipient)
+        and draft["customer_email"].strip().casefold() == test_recipient
+        and draft["priority"] == "NORMAL"
+        and draft["sentiment"] in {"POSITIVE", "NEUTRAL"}
+        and draft["bedrock_success"] is True
+        and event.get("translation_ok") is True
+        and event.get("sentiment_ok") is True
+        and draft["language"] in AUTO_REPLY_LANGUAGES
+        and draft["bedrock_decision"] == "AUTO_REPLY"
+        and draft["intent"] == "courtesy"
+    )
+    draft["delivery_route"] = "AUTO_REPLY" if allow_auto else "SUPPORT_REVIEW"
+    s3.put_object(
+        Bucket=bucket,
+        Key=pending_key,
+        Body=json.dumps(draft, ensure_ascii=False).encode("utf-8"),
+        ContentType="application/json",
+    )
+    return {
+        "request_id": request_id,
+        "pending_key": pending_key,
+        "delivery_route": draft["delivery_route"],
+        "auto_text_fr": draft["draft_fr"] if allow_auto else "",
+        "bedrock_decision": draft["bedrock_decision"],
+        "decision_reason": draft["decision_reason"],
+        "draft": draft,
+    }
+
+
+def notify_support(prepared):
+    draft = prepared["draft"]
+    request_id = draft["request_id"]
+    bucket = os.environ["BUCKET_NAME"]
+    origin = "Bedrock" if draft["bedrock_success"] else "texte de secours à vérifier"
+    message = (
+        f"Demande en attente de validation : {request_id}\n"
+        f"Langue du client : {draft['language']}\n"
+        f"Priorité : {draft['priority']}\n"
+        f"Origine du brouillon : {origin}\n"
+        f"Intention détectée : {draft['intent']}\n"
+        f"Décision Bedrock : {draft['bedrock_decision']}\n"
+        f"Motif : {draft['decision_reason']}\n\n"
+        f"Demande pour le support :\n{draft['translated_message']}\n\n"
+        f"Brouillon français :\n{draft['draft_fr']}\n\n"
+        f"Dossier : s3://{bucket}/{prepared['pending_key']}\n"
+    )
+    if prepared.get("automatic_delivery_error"):
+        message += (
+            "L'envoi automatique a signalé une erreur. Vérifiez l'exécution et "
+            "la réception de l'e-mail avant toute nouvelle tentative."
+        )
+    else:
+        message += "Relisez le brouillon, puis validez la réponse dans Approve-And-Send."
+    sns.publish(
+        TopicArn=os.environ["SNS_TOPIC_ARN"],
+        Subject=f"Support - validation requise - {request_id}",
+        Message=message,
+    )
+    return {
+        "request_id": request_id,
+        "status": "pending_approval",
+        "delivery_route": "SUPPORT_REVIEW",
+        "pending_key": prepared["pending_key"],
+        "bedrock_success": draft["bedrock_success"],
+        "bedrock_decision": draft["bedrock_decision"],
+        "decision_reason": draft["decision_reason"],
+    }
 
 
 def lambda_handler(event, context):
-    """
-    Envoie la notification finale via Amazon SNS
-    Sauvegarde l'interaction complète dans S3
-    """
-    print("📥 Envoi de la réponse finale...")
-    print(f"📦 Event reçu : {json.dumps(event)[:300]}...")
-
-    # Variables d'environnement
-    sns_topic_arn = os.environ.get("SNS_TOPIC_ARN", "PLACEHOLDER")
-    bucket_name = os.environ.get("BUCKET_NAME", "PLACEHOLDER")
-
-    # Extraction des données
-    request_id = event.get("request_id", "unknown")
-    customer_name = event.get("customer_name", "Client")
-    customer_email = event.get("customer_email", "")
-    original_message = event.get("original_message", "")
-    translated_message = event.get("translated_message", "")
-    language = event.get("language", "unknown")
-    sentiment = event.get("sentiment", "NEUTRAL")
-    priority = event.get("priority", "NORMAL")
-    entities = event.get("entities", [])
-    sentiment_scores = event.get("sentiment_scores", {})
-    ai_response = event.get("ai_response", "")
-    audio_url = event.get("audio_url", "")
-    model_used = event.get("model_used", "Unknown")
-    bedrock_success = event.get("bedrock_success", False)
-    polly_success = event.get("polly_success", False)
-
-    print(f"👤 Client : {customer_name}")
-    print(f"😊 Sentiment : {sentiment}")
-    print(f"🚨 Priorité : {priority}")
-    print(f"🤖 Modèle : {model_used}")
-    print(f"✅ Bedrock : {bedrock_success}, Polly : {polly_success}")
-
-    # Sauvegarde S3
-    complete_interaction = {
-        "request_id": request_id,
-        "customer_name": customer_name,
-        "customer_email": customer_email,
-        "language": language,
-        "original_message": original_message,
-        "translated_message": translated_message,
-        "sentiment": sentiment,
-        "sentiment_scores": sentiment_scores,
-        "priority": priority,
-        "entities": entities,
-        "ai_response": ai_response,
-        "audio_url": audio_url,
-        "model_used": model_used,
-        "services_used": {
-            "translate": language != "fr",
-            "comprehend": True,
-            "bedrock": bedrock_success,
-            "polly": polly_success,
-            "s3": True,
-            "sns": True,
-        },
-        "timestamp": event.get("timestamp", ""),
-    }
-
-    try:
-        response_key = f"responses/{request_id}_complete.json"
-        s3.put_object(
-            Bucket=bucket_name,
-            Key=response_key,
-            Body=json.dumps(complete_interaction, indent=2, ensure_ascii=False),
-            ContentType="application/json",
-        )
-        print(f"✅ Interaction sauvegardée : {response_key}")
-    except Exception as e:
-        print(f"⚠️ Erreur S3 : {str(e)}")
-
-    # Emojis
-    emoji = {"HIGH": "🚨", "MEDIUM": "⚠️", "NORMAL": "😊"}.get(priority, "📧")
-    sentiment_emoji = {
-        "POSITIVE": "😊",
-        "NEUTRAL": "😐",
-        "NEGATIVE": "😞",
-        "MIXED": "🤔",
-    }.get(sentiment, "📄")
-
-    # Message SNS
-    message = f"""{emoji} NOUVELLE INTERACTION CLIENT TRAITÉE
-
-═══════════════════════════════════════════════════
-📋 INFORMATIONS CLIENT
-═══════════════════════════════════════════════════
-👤 Nom : {customer_name}
-📧 Email : {customer_email}
-🌍 Langue : {language.upper()}
-🆔 ID Requête : {request_id}
-
-═══════════════════════════════════════════════════
-📊 ANALYSE AUTOMATIQUE
-═══════════════════════════════════════════════════
-{sentiment_emoji} Sentiment : {sentiment}
-📈 Scores :
-   • Positif : {sentiment_scores.get("Positive", 0):.1%}
-   • Négatif : {sentiment_scores.get("Negative", 0):.1%}
-   • Neutre : {sentiment_scores.get("Neutral", 0):.1%}
-🚨 Priorité : {priority}
-🏷️ Entités détectées : {len(entities)}
-"""
-
-    if entities:
-        message += "\n   Entités principales :\n"
-        for ent in entities[:3]:
-            message += (
-                f"   • {ent.get('text', 'N/A')} "
-                f"({ent.get('type', 'N/A')}) - "
-                f"{ent.get('score', 0):.1%}\n"
-            )
-
-    message += f"""
-═══════════════════════════════════════════════════
-💬 MESSAGE ORIGINAL
-═══════════════════════════════════════════════════
-{original_message}
-"""
-
-    if language != "fr":
-        message += f"""
-═══════════════════════════════════════════════════
-🔄 TRADUCTION
-═══════════════════════════════════════════════════
-{translated_message}
-"""
-
-    message += f"""
-═══════════════════════════════════════════════════
-🤖 RÉPONSE GÉNÉRÉE ({model_used})
-═══════════════════════════════════════════════════
-{ai_response}
-
-═══════════════════════════════════════════════════
-🎧 RÉPONSE AUDIO
-═══════════════════════════════════════════════════
-"""
-
-    message += (
-        f"✅ Audio disponible (7 jours) :\n{audio_url}\n"
-        if polly_success
-        else "⚠️ Erreur génération audio\n"
-    )
-
-    message += """
-═══════════════════════════════════════════════════
-☁️ SERVICES AWS UTILISÉS
-═══════════════════════════════════════════════════
-✅ Lambda
-✅ Step Functions
-"""
-    if language != "fr":
-        message += "✅ Amazon Translate\n"
-
-    message += f"""✅ Amazon Comprehend
-{'✅' if bedrock_success else '⚠️'} Amazon Bedrock
-{'✅' if polly_success else '⚠️'} Amazon Polly
-✅ Amazon S3
-✅ Amazon SNS
-═══════════════════════════════════════════════════
-"""
-
-    # Envoi SNS
-    try:
-        sns.publish(
-            TopicArn=sns_topic_arn,
-            Subject=f"{emoji} Support Client - {customer_name} [{priority}] - {sentiment}",
-            Message=message,
-        )
-        sns_success = True
-    except Exception as e:
-        print(f"⚠️ Erreur SNS : {str(e)}")
-        sns_success = False
-
-    return {
-        "statusCode": 200,
-        "request_id": request_id,
-        "status": "completed",
-        "services_status": {
-            "translate": language != "fr",
-            "comprehend": True,
-            "bedrock": bedrock_success,
-            "polly": polly_success,
-            "s3": True,
-            "sns": sns_success,
-        },
-    }
+    if event.get("operation") == "notify_support":
+        return notify_support(event["prepared"])
+    return prepare_delivery(event)

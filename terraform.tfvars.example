@@ -9,4 +9,8 @@ bedrock_model_id = "anthropic.claude-3-haiku-20240307-v1:0"
 # bedrock_region      = "us-east-1"
 # bedrock_invoke_arns = ["arn:aws:bedrock:..."]
 
-# notification_email = "support@example.com"
+bedrock_model_id = "anthropic.claude-haiku-5-5"
+notification_email = "ibaasaurelie@gmail.com"
+
+enable_function_url = false
+force_destroy_bucket = false

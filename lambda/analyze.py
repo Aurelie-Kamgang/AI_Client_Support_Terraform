@@ -20,6 +20,9 @@ def lambda_handler(event, context):
     print(f"🌍 Langue source : {source_language}")
     print(f"💬 Message original : {message[:100]}...")
     
+    translation_ok = True
+    sentiment_ok = True
+
     # TRADUCTION avec Amazon Translate
     if source_language != 'fr':
         try:
@@ -32,6 +35,7 @@ def lambda_handler(event, context):
             translated_text = translation_response['TranslatedText']
             print(f"✅ Traduction réussie : {translated_text[:100]}...")
         except Exception as e:
+            translation_ok = False
             print(f"⚠️ Erreur Translate : {str(e)}")
             translated_text = message
     else:
@@ -54,6 +58,7 @@ def lambda_handler(event, context):
               f"Negative={sentiment_scores['Negative']:.2f}, "
               f"Neutral={sentiment_scores['Neutral']:.2f}")
     except Exception as e:
+        sentiment_ok = False
         print(f"⚠️ Erreur Comprehend Sentiment : {str(e)}")
         sentiment = 'NEUTRAL'
         sentiment_scores = {
@@ -110,7 +115,9 @@ def lambda_handler(event, context):
             'Mixed': round(sentiment_scores['Mixed'], 3)
         },
         'entities': entities,
-        'priority': priority
+        'priority': priority,
+        'translation_ok': translation_ok,
+        'sentiment_ok': sentiment_ok
     }
     
     print(f"✅ Traitement terminé")

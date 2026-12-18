@@ -1,3 +1,9 @@
+variable "enable_demo_auto_reply" {
+  type        = bool
+  default     = false
+  description = "Autorise l’envoi automatique pour les messages de démonstration reconnus, vers la boîte de test uniquement."
+}
+
 data "aws_caller_identity" "current" {}
 data "aws_partition" "current" {}
 
@@ -28,7 +34,12 @@ locals {
     analyze  = {}
     generate = { BEDROCK_REGION = local.bedrock_region, BEDROCK_MODEL_ID = var.bedrock_model_id }
     voice    = { BUCKET_NAME = aws_s3_bucket.support.id }
-    deliver  = { BUCKET_NAME = aws_s3_bucket.support.id, SNS_TOPIC_ARN = aws_sns_topic.support.arn }
+    deliver = {
+      BUCKET_NAME      = aws_s3_bucket.support.id
+      SNS_TOPIC_ARN    = aws_sns_topic.support.arn
+      AUTO_REPLY_DEMO  = tostring(var.enable_demo_auto_reply)
+      SES_TEST_RECIPIENT = var.ses_test_recipient
+    }
   }
 
   permissions = {
@@ -65,7 +76,7 @@ locals {
         ),
         "@@generate@@", local.workflow_functions.generate
       ),
-      "@@voice@@", local.workflow_functions.voice
+      "@@approval@@", aws_lambda_function.approval.arn
     ),
     "@@deliver@@", local.workflow_functions.deliver
   )
@@ -178,7 +189,7 @@ resource "aws_iam_role_policy" "workflow" {
     Statement = [{
       Effect   = "Allow"
       Action   = ["lambda:InvokeFunction"]
-      Resource = values(local.workflow_functions)
+      Resource = concat(values(local.workflow_functions), [aws_lambda_function.approval.arn])
     }]
   })
 }

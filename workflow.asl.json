@@ -86,43 +86,40 @@
           "ResultPath": "$.error"
         }
       ],
-      "Next": "GenerateVoiceResponse"
+      "Next": "PrepareDelivery"
     },
-    "GenerateVoiceResponse": {
+    "ErrorHandler": {
+      "Type": "Fail",
+      "Error": "SupportWorkflowFailed",
+      "Cause": "Consulter les détails de l’état en erreur."
+    },
+    "NotifySupportForApproval": {
       "Type": "Task",
       "Resource": "@@LAMBDA_INTEGRATION@@",
       "Parameters": {
-        "FunctionName": "@@voice@@",
-        "Payload.$": "$"
+        "FunctionName": "@@deliver@@",
+        "Payload": {
+          "operation": "notify_support",
+          "prepared.$": "$"
+        }
       },
       "ResultPath": "$",
       "ResultSelector": {
         "result.$": "$.Payload"
       },
-      "OutputPath": "$.result",
-      "Retry": [
-        {
-          "ErrorEquals": [
-            "States.ALL"
-          ],
-          "IntervalSeconds": 2,
-          "MaxAttempts": 2,
-          "BackoffRate": 2
-        }
-      ],
       "Catch": [
         {
           "ErrorEquals": [
             "States.ALL"
           ],
-          "Next": "SendResponse",
-          "ResultPath": "$.error",
-          "Comment": "Continue même si Polly échoue"
+          "Next": "ErrorHandler",
+          "ResultPath": "$.error"
         }
       ],
-      "Next": "SendResponse"
+      "End": true,
+      "OutputPath": "$.result"
     },
-    "SendResponse": {
+    "PrepareDelivery": {
       "Type": "Task",
       "Resource": "@@LAMBDA_INTEGRATION@@",
       "Parameters": {
@@ -133,16 +130,6 @@
       "ResultSelector": {
         "result.$": "$.Payload"
       },
-      "Retry": [
-        {
-          "ErrorEquals": [
-            "States.ALL"
-          ],
-          "IntervalSeconds": 2,
-          "MaxAttempts": 2,
-          "BackoffRate": 2
-        }
-      ],
       "Catch": [
         {
           "ErrorEquals": [
@@ -152,15 +139,44 @@
           "ResultPath": "$.error"
         }
       ],
-      "End": true
+      "OutputPath": "$.result",
+      "Next": "ChooseDelivery"
     },
-    "ErrorHandler": {
-      "Type": "Pass",
-      "Comment": "Gestion des erreurs - log et notification",
-      "Result": {
-        "status": "error",
-        "message": "Une erreur s'est produite dans le workflow"
+    "ChooseDelivery": {
+      "Type": "Choice",
+      "Choices": [
+        {
+          "Variable": "$.delivery_route",
+          "StringEquals": "AUTO_REPLY",
+          "Next": "SendAudioToClient"
+        }
+      ],
+      "Default": "NotifySupportForApproval"
+    },
+    "SendAudioToClient": {
+      "Type": "Task",
+      "Resource": "@@LAMBDA_INTEGRATION@@",
+      "Parameters": {
+        "FunctionName": "@@approval@@",
+        "Payload": {
+          "request_id.$": "$.request_id",
+          "approve": true,
+          "approved_text_fr.$": "$.auto_text_fr"
+        }
       },
+      "ResultSelector": {
+        "result.$": "$.Payload"
+      },
+      "OutputPath": "$.result",
+      "Catch": [
+        {
+          "ErrorEquals": [
+            "States.ALL"
+          ],
+          "ResultPath": "$.automatic_delivery_error",
+          "Next": "NotifySupportForApproval"
+        }
+      ],
       "End": true
     }
   }
